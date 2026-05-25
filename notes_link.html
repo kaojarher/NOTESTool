@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NOTES應用系統快速連結工具</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+            margin: 0;
+            padding: 40px 20px;
+            display: flex;
+            justify-content: center;
+        }
+        .container {
+            max-width: 750px;
+            width: 100%;
+            background: #1e293b;
+            padding: 40px;
+            border-radius: 16px;
+            border: 1px solid #334155;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);
+        }
+        h1 { margin: 0 0 10px 0; font-size: 20pt; color: #38bdf8; font-weight: 700; }
+        .subtitle { margin: 0 0 30px 0; font-size: 10.5pt; color: #94a3b8; line-height: 1.5; }
+        .form-group {
+            background: #111827;
+            border: 1px solid #334155;
+            border-radius: 10px;
+            padding: 24px;
+            margin-bottom: 25px;
+        }
+        .form-title { font-size: 12pt; font-weight: 600; color: #f1f5f9; margin-bottom: 15px; }
+        label { display: block; font-size: 10pt; color: #94a3b8; margin-bottom: 6px; font-weight: 500; }
+        input[type="text"], textarea {
+            width: 100%;
+            padding: 12px;
+            background: #1e293b;
+            border: 1px solid #475569;
+            border-radius: 6px;
+            color: #fff;
+            font-size: 10pt;
+            margin-bottom: 15px;
+        }
+        input[type="text"]:focus, textarea:focus {
+            outline: none;
+            border-color: #38bdf8;
+            box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+        }
+        textarea { height: 130px; resize: none; font-family: monospace; }
+        .btn {
+            display: block;
+            width: 100%;
+            background-color: #38bdf8;
+            color: #0f172a;
+            border: none;
+            padding: 14px;
+            font-size: 11pt;
+            font-weight: 700;
+            border-radius: 6px;
+            cursor: pointer;
+            text-align: center;
+            transition: background-color 0.15s;
+        }
+        .btn:hover { background-color: #7dd3fc; }
+        .tip { font-size: 9.5pt; color: #e2e8f0; background: #0369a1; padding: 12px; border-radius: 6px; line-height: 1.5; margin-top: 15px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>NOTES應用系統快速連結工具</h1>
+    <div class="subtitle">操作說明: 點選NOTES應用系統底下的任何一個應用程式後點>編輯>複製成應用程式連結，再將滑鼠移到下方空格貼上，點選產生快速連結</div>
+
+    <div class="form-group">
+        <div class="form-title">⚙️ 填寫極簡參數</div>
+        
+        <label for="vpnUrl">1. 公司 VPN 網址</label>
+        <input type="text" id="vpnUrl" value="https://vpn1.aidc.com.tw">
+
+        <label for="ndlInput">2. 貼上 Notes 原始連結 (NDL 代碼)</label>
+        <textarea id="ndlInput" placeholder="直接把 NDL 代碼整坨貼在這裡即可..."></textarea>
+
+        <label for="docName">3. 下載的網頁自訂名稱 (這將會是網頁的大標題)</label>
+        <input type="text" id="docName" placeholder="例如：公司消息布告欄入口">
+    </div>
+
+    <button type="button" class="btn" onclick="packageHTML()">⚡ 產生快速連結</button>
+    <div class="tip"></div>
+</div>
+
+<script>
+function cleanId(str) {
+    if (!str) return '';
+    return str.replace(/[:\-\s]/g, '').replace(/^OF/i, '').replace(/ON/i, '').toLowerCase();
+}
+
+function packageHTML() {
+    var vpnUrl = document.getElementById('vpnUrl').value.trim();
+    var ndlInput = document.getElementById('ndlInput').value.trim();
+    var docName = document.getElementById('docName').value.trim() || "NOTES系統快速連結";
+
+    if (!vpnUrl || !ndlInput) {
+        alert('請確實填寫 VPN 網址與 Notes 原始連結！');
+        return;
+    }
+
+    // 1. 動態分析 HINT 標籤抓取主機
+    var hintMatch = ndlInput.match(/<HINT>\s*([^<\s]+)\s*<\/HINT>/i);
+    var hostUrl = "kaom1.aidc.com.tw"; // 預設岡山
+    if (hintMatch && hintMatch[1]) {
+        hostUrl = hintMatch[1].replace(/\/$/, '').trim();
+    }
+
+    // 2. 抓取 Replica ID (用來做萬能虛擬路徑)
+    var replicaMatch = ndlInput.match(/<REPLICA\s+([^>]+)>/i);
+    if (!replicaMatch) {
+        alert('錯誤：找不到資料庫識別碼（REPLICA ID），請確認貼入的代碼是否完整！');
+        return;
+    }
+    var replicaClean = cleanId(replicaMatch[1]);
+
+    // 3. 判斷是「特定文件」還是「應用程式首頁」
+    var viewMatch = ndlInput.match(/<VIEW\s+([^>]+)>/i);
+    var noteMatch = ndlInput.match(/<NOTE\s+([^>]+)>/i);
+    
+    var targetUrl = "";
+    var typeText = "應用程式首頁";
+
+    // 關鍵技術：使用 Domino 的萬用虛擬 NSF 路徑格式: __ReplicaID.nsf
+    var virtualNsf = "__" + replicaClean + ".nsf";
+
+    if (viewMatch && noteMatch) {
+        // 如果是特定文件
+        var viewClean = cleanId(viewMatch[1]);
+        var noteClean = cleanId(noteMatch[1]);
+        targetUrl = "http://" + hostUrl + "/" + virtualNsf + "/" + viewClean + "/" + noteClean + "?OpenDocument";
+        typeText = "目標文件";
+    } else {
+        // 如果是應用程式首頁 (完全契合您這次的需求！)
+        targetUrl = "http://" + hostUrl + "/" + virtualNsf + "?OpenDatabase";
+        typeText = "應用程式首頁";
+    }
+
+    var template = '<!DOCTYPE html>\n' +
+'<html lang="zh-TW">\n' +
+'<head>\n' +
+'    <meta charset="UTF-8">\n' +
+'    <title>' + docName + '</title>\n' +
+'    <style>\n' +
+'        *, *::before, *::after { box-sizing: border-box; }\n' +
+'        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background-color: #f1f5f9; color: #1e293b; margin: 0; padding: 40px 20px; display: flex; justify-content: center; }\n' +
+'        .container { max-width: 600px; width: 100%; background: #ffffff; padding: 40px; border-radius: 16px; border: 1px solid #e2e8f0; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05); text-align: center; }\n' +
+'        h1 { margin: 0 0 8px 0; font-size: 18pt; color: #1e3a8a; }\n' +
+'        .subtitle { margin: 0 0 30px 0; font-size: 10pt; color: #64748b; }\n' +
+'        .step { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; margin-bottom: 20px; text-align: left; }\n' +
+'        .step-title { font-weight: 700; font-size: 11pt; color: #0f172a; margin-bottom: 5px; }\n' +
+'        .step-desc { font-size: 9.5pt; color: #64748b; margin-bottom: 12px; line-height: 1.4; }\n' +
+'        .btn { display: block; width: 100%; color: white; border: none; padding: 12px; font-size: 10.5pt; font-weight: 600; border-radius: 6px; cursor: pointer; text-decoration: none; text-align: center; }\n' +
+'        .btn-vpn { background-color: #dc2626; }\n' +
+'        .btn-vpn:hover { background-color: #b91c1c; }\n' +
+'        .btn-doc { background-color: #10b981; }\n' +
+'        .btn-doc:hover { background-color: #059669; }\n' +
+'    </style>\n' +
+'</head>\n' +
+'<body>\n' +
+'<div class="container">\n' +
+'    <h1>' + docName + '</h1>\n' +
+'    <div class="subtitle">本網頁已自動內嵌專屬系統連結，請依序點選以下步驟：</div>\n' +
+'    \n' +
+'    <div class="step">\n' +
+'        <div class="step-title">步驟 1：開啟公司 VPN(如在公司內部請跳步驟2)</div>\n' +
+'        <div class="step-desc">點擊下方按鈕前往網頁版 VPN，請在彈出的新分頁中完成雙因子 (2FA) 驗證。顯示連線成功後，再返回本網頁。</div>\n' +
+'        <a href="' + vpnUrl + '" target="_blank" class="btn btn-vpn">前往 vpn1 網頁連線</a>\n' +
+'    </div>\n' +
+'\n' +
+'    <div class="step">\n' +
+'        <div class="step-title">步驟 2：一鍵直達 ' + typeText + '</div>\n' +
+'        <div class="step-desc">確認 VPN 已成功連線後點擊。若跳出登入框，請記得輸入您的NOTES帳號【小寫EMAIL名稱@ms.aidc.com.tw】與NOTES密碼。</div>\n' +
+'        <a href="' + targetUrl + '" target="_blank" class="btn btn-doc">直接開啟 ' + typeText + '</a>\n' +
+'    </div>\n' +
+'</div>\n' +
+'</body>\n' +
+'</html>';
+
+    var blob = new Blob([template], { type: 'text/html;charset=utf-8;' });
+    var link = document.createElement("a");
+    
+    if (link.download !== undefined) {
+        var url = URL.createObjectURL(blob);
+        link.setAttribute("href", url);
+        link.setAttribute("download", docName + ".html");
+        link.style.visibility = 'hidden';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+}
+</script>
+
+</body>
+</html>
